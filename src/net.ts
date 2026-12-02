@@ -1,4 +1,3 @@
-import Peer, { type DataConnection } from 'peerjs'
 import type { ModeId } from './config'
 
 export interface SnapMsg {
@@ -17,30 +16,39 @@ export type NetMsg =
   | { t: 'mode'; mode: ModeId }
   | { t: 'restart' }
   | { t: 'shot'; i: number; vx: number; vy: number }
+  | { t: 'room'; guest: boolean; spectators: number; event?: { kind: 'joined' | 'left'; role: 'guest' | 'spectator' } }
   | SnapMsg
 
 export type NetStatus = 'connecting' | 'waiting' | 'connected' | 'closed' | 'error'
+export type Role = 'host' | 'guest' | 'spectator'
+export type NetInit = { create: true } | { create: false; code: string; want: 'player' | 'spectator' }
 
-const PREFIX = 'alkkagi-minigames-'
-const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
-const randCode = () => Array.from({ length: 4 }, () => CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)]).join('')
+const MAX_CONNECT_TRIES = 4
 
-/** PeerJS(WebRTC) 기반 1:1 연결. 방장(host)=플레이어1, 참가자(guest)=플레이어2 */
+/**
+ * WebSocket 중계 서버(/ws)를 통한 방 연결.
+ * host = 플레이어1(게임 로직 권위), guest = 플레이어2, spectator = 관전자
+ */
 export class Net {
-  readonly role: 'host' | 'guest'
+  role: Role
   code = ''
   status: NetStatus = 'connecting'
   error = ''
-  private peer: Peer | null = null
-  private conn: DataConnection | null = null
+  notice = ''
+  guestPresent = false
+  spectators = 0
+  lastSnap: SnapMsg | null = null
+  private ws: WebSocket | null = null
   private msgFns = new Set<(m: NetMsg) => void>()
   private statusFns = new Set<() => void>()
   private dead = false
+  private tries = 0
+  private ping: ReturnType<typeof setInterval> | null = null
 
-  constructor(role: 'host' | 'guest', code?: string) {
-    this.role = role
-    if (role === 'host') this.openHost(randCode(), 0)
-    else this.openGuest((code ?? '').toUpperCase().trim())
+  constructor(private init: NetInit) {
+    this.role = init.create ? 'host' : init.want === 'spectator' ? 'spectator' : 'guest'
+    if (!init.create) this.code = init.code.toUpperCase().trim()
+    this.connect()
   }
 
   onMessage(fn: (m: NetMsg) => void) {
@@ -52,12 +60,12 @@ export class Net {
     return () => this.statusFns.delete(fn)
   }
   send(m: NetMsg) {
-    if (this.conn?.open) this.conn.send(m)
+    if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(m))
   }
   close() {
     this.dead = true
-    this.conn?.close()
-    this.peer?.destroy()
+    if (this.ping) clearInterval(this.ping)
+    this.ws?.close()
   }
 
   private set(s: NetStatus, err = '') {
@@ -67,40 +75,74 @@ export class Net {
     this.statusFns.forEach((f) => f())
   }
 
-  private openHost(code: string, tries: number) {
-    this.code = code
-    const peer = new Peer(PREFIX + code)
-    this.peer = peer
-    peer.on('open', () => this.set('waiting'))
-    peer.on('connection', (c) => {
-      if (this.conn) {
-        c.close()
+  private connect() {
+    this.tries++
+    const url = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`
+    const ws = new WebSocket(url)
+    this.ws = ws
+    let opened = false
+
+    ws.onopen = () => {
+      opened = true
+      ws.send(JSON.stringify(this.init.create ? { t: 'create' } : { t: 'join', code: this.code, want: this.init.want }))
+      this.ping = setInterval(() => this.send({ t: 'ping' } as unknown as NetMsg), 25000)
+    }
+    ws.onmessage = (ev) => {
+      let m: { t: string } & Record<string, unknown>
+      try {
+        m = JSON.parse(ev.data as string)
+      } catch {
         return
       }
-      this.attach(c)
-    })
-    peer.on('error', (e) => {
-      if (e.type === 'unavailable-id' && tries < 5) {
-        peer.destroy()
-        this.openHost(randCode(), tries + 1)
-      } else this.set('error', `연결 서버 오류: ${e.type}`)
-    })
+      this.handle(m)
+    }
+    ws.onclose = () => {
+      if (this.ping) clearInterval(this.ping)
+      if (this.dead || this.status === 'error' || this.status === 'closed') return
+      if (!opened && this.status === 'connecting' && this.tries < MAX_CONNECT_TRIES) {
+        setTimeout(() => !this.dead && this.connect(), 3000) // 서버가 깨어나는 동안 재시도
+      } else {
+        this.set('closed', '서버와 연결이 끊겼어요.')
+      }
+    }
   }
 
-  private openGuest(code: string) {
-    this.code = code
-    const peer = new Peer()
-    this.peer = peer
-    peer.on('open', () => this.attach(peer.connect(PREFIX + code, { reliable: true })))
-    peer.on('error', (e) => this.set('error', e.type === 'peer-unavailable' ? '방을 찾을 수 없어요. 코드를 확인해 주세요.' : `연결 오류: ${e.type}`))
-  }
-
-  private attach(c: DataConnection) {
-    this.conn = c
-    c.on('open', () => this.set('connected'))
-    c.on('data', (d) => this.msgFns.forEach((f) => f(d as NetMsg)))
-    c.on('close', () => this.set('closed'))
-    c.on('error', () => this.set('error', '연결 오류가 발생했어요.'))
-    if (c.open) this.set('connected')
+  private handle(m: { t: string } & Record<string, unknown>) {
+    switch (m.t) {
+      case 'created':
+        this.code = m.code as string
+        this.set('waiting')
+        return
+      case 'joined':
+        this.role = m.role as Role
+        this.code = m.code as string
+        if (this.init.create === false && this.init.want === 'player' && this.role === 'spectator') {
+          this.notice = '이미 두 명이 있어서 관전자로 입장했어요.'
+        }
+        this.set('connected')
+        return
+      case 'error':
+        this.set('error', String(m.msg ?? '연결 오류'))
+        return
+      case 'closed':
+        this.set('closed', '방장이 나가서 방이 닫혔어요.')
+        return
+      case 'room': {
+        const r = m as unknown as Extract<NetMsg, { t: 'room' }>
+        this.guestPresent = r.guest
+        this.spectators = r.spectators
+        if (this.role === 'host' && r.guest && this.status !== 'connected') this.status = 'connected'
+        this.statusFns.forEach((f) => f())
+        break
+      }
+      case 'snap':
+        this.lastSnap = m as unknown as SnapMsg
+        break
+      case 'mode':
+      case 'restart':
+        this.lastSnap = null
+        break
+    }
+    this.msgFns.forEach((f) => f(m as unknown as NetMsg))
   }
 }

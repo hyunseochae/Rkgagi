@@ -45,3 +45,9 @@ button:hover { background: #363d55; }
 .join { display: flex; gap: 8px; }
 .join input { width: 110px; font: inherit; font-size: 22px; letter-spacing: 4px; text-align: center; text-transform: uppercase; border-radius: 10px; border: 2px solid #3a4260; background: #1d2230; color: #eef1f7; padding: 8px; -webkit-user-select: text; user-select: text; }
 .code { font-size: 56px; font-weight: 800; letter-spacing: 10px; color: #f5b942; -webkit-user-select: text; user-select: text; }
+.big.alt { background: #3a4260; color: #eef1f7; }
+.badge { color: #a9b2c8; font-size: 14px; align-self: center; }
+.notice { font-size: 13px; color: #f5b942; text-align: center; display: flex; gap: 8px; align-items: center; justify-content: center; }
+.notice.sm { color: #7f8aa6; }
+.mini { padding: 3px 10px; font-size: 12px; border-radius: 8px; }
+.tab:disabled { opacity: .6; cursor: default; }

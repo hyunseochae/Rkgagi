@@ -6,7 +6,9 @@ import { Net } from './net'
 
 type Screen = 'lobby' | 'local' | 'online'
 
-const initialRoom = new URLSearchParams(window.location.search).get('room')?.toUpperCase() ?? ''
+const params = new URLSearchParams(window.location.search)
+const initialRoom = params.get('room')?.toUpperCase() ?? ''
+const initialWatch = params.get('watch') === '1'
 
 export default function App() {
   const [screen, setScreen] = useState<Screen>('lobby')
@@ -38,13 +40,13 @@ export default function App() {
     if (!net) return
     const offStatus = net.onStatus(() => {
       setTick((t) => t + 1)
-      if (net.status === 'connected' && net.role === 'host') {
-        net.send({ t: 'hello', mode })
-        setStarted(true)
-      }
+      if (net.status === 'connected' && net.role === 'host') setStarted(true)
     })
     const offMsg = net.onMessage((m) => {
-      if (m.t === 'hello') {
+      if (m.t === 'room') {
+        // 새로 들어온 사람(게스트/관전자)에게 현재 모드 알려주기
+        if (net.role === 'host' && m.event?.kind === 'joined') net.send({ t: 'hello', mode })
+      } else if (m.t === 'hello') {
         setMode(m.mode)
         setStarted(true)
       } else if (m.t === 'mode') {
@@ -61,12 +63,12 @@ export default function App() {
   }, [net, mode])
 
   const createRoom = () => {
-    setNet(new Net('host'))
+    setNet(new Net({ create: true }))
     setScreen('online')
   }
-  const joinRoom = () => {
+  const joinRoom = (want: 'player' | 'spectator') => {
     if (joinCode.trim().length < 4) return
-    setNet(new Net('guest', joinCode))
+    setNet(new Net({ create: false, code: joinCode, want }))
     setScreen('online')
   }
 
@@ -81,10 +83,10 @@ export default function App() {
     net?.send({ t: 'restart' })
   }
 
-  const link = net?.role === 'host' && net.code ? `${window.location.origin}${window.location.pathname}?room=${net.code}` : ''
-  const copy = async () => {
+  const base = `${window.location.origin}${window.location.pathname}`
+  const copy = async (watch = false) => {
     try {
-      await navigator.clipboard.writeText(link)
+      await navigator.clipboard.writeText(`${base}?room=${net?.code}${watch ? '&watch=1' : ''}`)
       setCopied(true)
       setTimeout(() => setCopied(false), 1500)
     } catch {
@@ -105,9 +107,11 @@ export default function App() {
             onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
             placeholder="방 코드"
             maxLength={4}
+            onKeyDown={(e) => e.key === 'Enter' && joinRoom(initialWatch ? 'spectator' : 'player')}
             autoCapitalize="characters"
           />
-          <button className="big" onClick={joinRoom} disabled={joinCode.trim().length < 4}>참가하기</button>
+          <button className="big" onClick={() => joinRoom('player')} disabled={joinCode.trim().length < 4}>참가하기</button>
+          <button className="big alt" onClick={() => joinRoom('spectator')} disabled={joinCode.trim().length < 4}>👀 관전</button>
         </div>
         <button className="ghost" onClick={() => setScreen('local')}>한 화면에서 둘이 하기</button>
       </div>
@@ -132,7 +136,7 @@ export default function App() {
               <>
                 <div className="code">{net.code}</div>
                 <p className="sub">친구에게 이 코드를 알려주거나 링크를 보내세요.</p>
-                <button className="big" onClick={copy}>{copied ? '복사됨!' : '🔗 초대 링크 복사'}</button>
+                <button className="big" onClick={() => copy()}>{copied ? '복사됨!' : '🔗 초대 링크 복사'}</button>
               </>
             ) : (
               <p className="sub">방을 만드는 중…</p>
@@ -147,12 +151,15 @@ export default function App() {
   }
 
   // ───── 게임 ─────
-  const local: Owner | null = online ? (net.role === 'host' ? 0 : 1) : null
+  const spectator = !!online && net.role === 'spectator'
+  const local: Owner | null = online && !spectator ? (net.role === 'host' ? 0 : 1) : null
   const names = PLAYER_NAME[mode]
   const over = hud?.phase === 'over'
   const turn = hud?.turn ?? 0
   let message = hud?.message ?? ''
-  if (local !== null && hud?.phase === 'aim') {
+  if (spectator && hud?.phase === 'aim') {
+    message = `${names[turn]} 차례`
+  } else if (local !== null && hud?.phase === 'aim') {
     message = turn === local ? `내 차례! ${names[turn]}을(를) 잡아 당겼다 놓으세요` : '상대 차례예요… 기다리는 중'
   }
 
@@ -161,7 +168,7 @@ export default function App() {
       <header className="hud">
         <div className="modes">
           {(Object.keys(MODE_LABEL) as ModeId[]).map((m) => (
-            <button key={m} className={m === mode ? 'tab active' : 'tab'} onClick={() => changeMode(m)}>
+            <button key={m} className={m === mode ? 'tab active' : 'tab'} disabled={spectator} onClick={() => changeMode(m)}>
               {MODE_LABEL[m]}
             </button>
           ))}
@@ -178,12 +185,29 @@ export default function App() {
         </div>
 
         <div className="modes">
-          <button className="restart" onClick={restart}>↻ 재시작</button>
+          {online && (
+            <span className="badge">
+              {spectator ? '👀 관전 중' : ''} {net.spectators > 0 ? `👀 ${net.spectators}` : ''}
+            </span>
+          )}
+          {!spectator && <button className="restart" onClick={restart}>↻ 재시작</button>}
           <button className="restart" onClick={leave}>나가기</button>
         </div>
       </header>
 
       <div className="msg">{message}</div>
+      {online && net.notice && <div className="notice">{net.notice}</div>}
+      {online && net.role === 'host' && !net.guestPresent && (
+        <div className="notice">
+          상대가 나갔어요. 코드 <b>{net.code}</b>로 다시 들어올 수 있어요.
+          <button className="mini" onClick={() => copy()}>{copied ? '복사됨!' : '초대 링크'}</button>
+        </div>
+      )}
+      {online && net.role === 'host' && (
+        <div className="notice sm">
+          관전 링크: <button className="mini" onClick={() => copy(true)}>복사</button>
+        </div>
+      )}
 
       <div className="stage-wrap">
         <GameCanvas mode={mode} round={round} onHud={onHud} net={online ? net : undefined} local={local} />
@@ -198,7 +222,7 @@ export default function App() {
                     : `🏆 ${names[hud!.winner as 0 | 1]} 승리!`}
               </h2>
               <p>{hud!.message}</p>
-              <button onClick={restart}>다시 하기</button>
+              {!spectator && <button onClick={restart}>다시 하기</button>}
             </div>
           </div>
         )}

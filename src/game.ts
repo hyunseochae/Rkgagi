@@ -82,6 +82,9 @@ export class Game {
     canvas.addEventListener('pointercancel', this.onCancel)
     canvas.addEventListener('contextmenu', this.noCtx)
     this.unsub = opts.net ? opts.net.onMessage(this.onNet) : null
+    // 게임 생성 전에 도착한 호스트 스냅샷 반영 (늦게 들어온 게스트/관전자)
+    const pending = opts.net?.lastSnap
+    if (this.isGuest && pending && pending.b.length === this.bodies.length) this.applySnap(pending)
     this.ro = new ResizeObserver(() => this.resize())
     this.ro.observe(canvas)
     this.resize()
@@ -145,7 +148,8 @@ export class Game {
 
   // ───────── 온라인 동기화 (호스트가 권위, 게스트는 스냅샷으로 보정) ─────────
   private get isGuest() {
-    return this.opts.net?.role === 'guest'
+    // 게스트·관전자는 호스트의 스냅샷을 따라가는 쪽
+    return !!this.opts.net && this.opts.net.role !== 'host'
   }
 
   private sendSnap() {
@@ -198,7 +202,10 @@ export class Game {
   }
 
   private onNet = (m: NetMsg) => {
-    if (m.t === 'snap') {
+    if (m.t === 'room') {
+      // 새로 입장한 사람에게 현재 상태 전달
+      if (m.event?.kind === 'joined') this.sendSnap()
+    } else if (m.t === 'snap') {
       if (this.isGuest) this.applySnap(m)
     } else if (m.t === 'shot') {
       if (this.isGuest) this.applyShot(m.i, m.vx, m.vy)
@@ -241,6 +248,7 @@ export class Game {
   private onDown = (e: PointerEvent) => {
     sfx.unlock()
     if (this.drag || this.phase !== 'aim' || this.waiting) return
+    if (this.opts.net?.role === 'spectator') return
     if (this.opts.local !== null && this.turn !== this.opts.local) return
     if (e.pointerType === 'mouse' && e.button !== 0) return
     const p = this.toLocal(e)

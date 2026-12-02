@@ -1,6 +1,7 @@
 services:
   - type: web
     name: alkkagi-minigames
-    runtime: static
+    runtime: node
+    plan: free
     buildCommand: npm install && npm run build
-    staticPublishPath: dist
+    startCommand: npm start
