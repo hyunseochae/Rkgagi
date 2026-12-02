@@ -136,3 +136,6 @@ button:hover { background: #363d55; }
 .pick.win { opacity: 1; transform: scale(1.1); border-color: #ffd166; box-shadow: 0 0 28px rgba(255,209,102,.8); }
 .pick.lose { opacity: .35; transform: none; box-shadow: none; border-color: #2f3752; }
 .firstbadge { position: absolute; top: -10px; background: #f5b942; color: #231a05; font-weight: 800; font-size: 12px; padding: 2px 10px; border-radius: 999px; }
+.icard.back { width: 110px; background: repeating-linear-gradient(45deg, #2a3042, #2a3042 6px, #232838 6px, #232838 12px); color: #8d97b3; align-items: center; display: grid; cursor: default; }
+.icard.back .ic { font-size: 22px; grid-row: auto; }
+.icard.back b { font-size: 12px; font-weight: 600; }

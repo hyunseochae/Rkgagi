@@ -14,6 +14,8 @@ export default function ItemBar({ hud, local, spectator, onUse }: Props) {
   if (!it) return null
   const names = PLAYER_NAME.item
   const canUse = hud.phase === 'aim' && !it.used && !spectator
+  // 내 아이템만 보임 (관전자는 둘 다 가림, 로컬 한 화면은 현재 턴 플레이어 것만)
+  const visible = spectator ? -1 : local === null ? hud.turn : local
 
   return (
     <div className="itembar">
@@ -30,7 +32,14 @@ export default function ItemBar({ hud, local, spectator, onUse }: Props) {
             <span className="rowname">{names[o]}</span>
             <div className="cards">
               {it.inv[o].length === 0 && <span className="empty">아이템 없음</span>}
-              {it.inv[o].map((id, i) => (
+              {o !== visible &&
+                it.inv[o].map((_, i) => (
+                  <div key={i} className="icard back" title="상대의 아이템 (비공개)">
+                    <span className="ic">🎴</span>
+                    <b>비공개</b>
+                  </div>
+                ))}
+              {o === visible && it.inv[o].map((id, i) => (
                 <button
                   key={i}
                   className="icard"
