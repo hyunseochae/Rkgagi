@@ -226,6 +226,18 @@ export class Game {
     if (draw && this.mode === 'item' && this.st.inv[this.turn].length < ITEM.maxItems) this.st.inv[this.turn].push(this.randItem())
   }
 
+  /** 봉인된 알이 유일하게 쓸 수 있는 알이면 봉인을 풀어 멈춤 방지 */
+  private fixSeal() {
+    const o = this.turn
+    const idx = this.st.seal[o]
+    if (idx < 0) return
+    const others = this.bodies.filter((b, i) => i !== idx && !b.out && b.owner === o && b.kind !== 'rock').length
+    if (others === 0) {
+      this.st.seal[o] = -1
+      this.st.toast = '🔓 마지막 알은 봉인되지 않아요!'
+    }
+  }
+
   private limitFor(b: Body) {
     const o = b.owner
     let v = this.P.maxSpeed * b.pw
@@ -419,8 +431,9 @@ export class Game {
         this.bodies.forEach((b, i) => {
           if (b.kind === 'piece' && b.owner === opp && !b.out && (best < 0 || b.r > this.bodies[best].r)) best = i
         })
-        this.st.seal[opp] = best
-        if (best < 0) note = ' (봉인할 알이 없음)'
+        const live = this.bodies.filter((b) => !b.out && b.owner === opp && b.kind !== 'rock').length
+        if (best >= 0 && live > 1) this.st.seal[opp] = best
+        else note = ' (마지막 알은 봉인 불가)'
         break
       }
       case 'double':
@@ -748,6 +761,7 @@ export class Game {
       if (c[0] === 0) return this.finish(1, `${names[1]} 승리!`)
       if (!this.shotFired) {
         // 폭탄 등 아이템 효과가 멈춘 경우: 같은 플레이어가 이어서 진행
+        this.fixSeal()
         this.phase = 'aim'
         this.message = `${names[this.turn]} 턴`
         this.emit()
@@ -775,6 +789,7 @@ export class Game {
       this.turn = this.turn === 0 ? 1 : 0
       this.phase = 'aim'
       this.beginTurn(true)
+      this.fixSeal()
       this.message = `${names[this.turn]} 턴`
       this.emit()
       return
