@@ -32,6 +32,8 @@ export const COMMON = {
   hitFxMinSpeed: 40,
   /** 선공 뽑기 연출 시간(ms) */
   introMs: 4400,
+  /** 발사 시 삑사리(방향/힘 엉망) 확률 */
+  misfireRate: 0.05,
 }
 
 export const ALKKAGI = {

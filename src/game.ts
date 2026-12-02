@@ -51,6 +51,7 @@ interface Body {
 }
 interface Ring { x: number; y: number; t: number; life: number; maxR: number; color: string }
 interface Spark { x: number; y: number; vx: number; vy: number; t: number; life: number; color: string }
+interface Floater { x: number; y: number; t: number; text: string }
 interface Drag { id: number; body: Body; px: number; py: number }
 
 const hypot = Math.hypot
@@ -64,6 +65,7 @@ export class Game {
   private bodies: Body[] = []
   private rings: Ring[] = []
   private sparks: Spark[] = []
+  private floaters: Floater[] = []
   private turn: Owner = 0
   private phase: Phase = 'aim'
   private winner: Winner = null
@@ -129,6 +131,7 @@ export class Game {
     this.bodies = []
     this.rings = []
     this.sparks = []
+    this.floaters = []
     this.turn = 0
     this.phase = 'aim'
     this.winner = null
@@ -307,7 +310,7 @@ export class Game {
     } else if (m.t === 'snap') {
       if (this.isGuest) this.applySnap(m)
     } else if (m.t === 'shot') {
-      if (this.isGuest) this.applyShot(m.i, m.vx, m.vy)
+      if (this.isGuest) this.applyShot(m.i, m.vx, m.vy, m.mis)
       else {
         // 호스트: 게스트의 발사 요청 검증
         const b = this.bodies[m.i]
@@ -321,7 +324,8 @@ export class Game {
         }
         const lim = this.limitFor(b) * 1.01
         const k = sp > lim ? lim / sp : 1
-        this.applyShot(m.i, m.vx * k, m.vy * k)
+        const r = this.rollMisfire(m.vx * k, m.vy * k)
+        this.applyShot(m.i, r.vx, r.vy, r.mis)
       }
     } else if (m.t === 'item') {
       if (!this.isGuest) {
@@ -428,7 +432,26 @@ export class Game {
     this.emit()
   }
 
-  private applyShot(i: number, vx: number, vy: number) {
+  /** 5% 확률로 삑사리: 방향이 틀어지거나 힘이 빠짐 (호스트/로컬이 결정) */
+  private rollMisfire(vx: number, vy: number): { vx: number; vy: number; mis?: string } {
+    if (Math.random() >= COMMON.misfireRate) return { vx, vy }
+    const kinds = ['angle', 'weak', 'both'] as const
+    const kind = kinds[Math.floor(Math.random() * kinds.length)]
+    if (kind !== 'weak') {
+      const a = ((30 + Math.random() * 40) * Math.PI) / 180 * (Math.random() < 0.5 ? -1 : 1)
+      const c = Math.cos(a)
+      const s = Math.sin(a)
+      ;[vx, vy] = [vx * c - vy * s, vx * s + vy * c]
+    }
+    if (kind !== 'angle') {
+      const k = 0.15 + Math.random() * 0.25
+      vx *= k
+      vy *= k
+    }
+    return { vx, vy, mis: kind === 'angle' ? '엉뚱한 방향으로!' : kind === 'weak' ? '힘이 쭉 빠졌어요…' : '완전 헛발질!' }
+  }
+
+  private applyShot(i: number, vx: number, vy: number, mis?: string) {
     const b = this.bodies[i]
     if (!b) return
     b.vx = vx
@@ -444,8 +467,12 @@ export class Game {
     this.waiting = false
     this.snapT = 0
     sfx.launch(hypot(vx, vy) / this.P.maxSpeed)
-    this.message = '...'
-    if (!this.isGuest) this.opts.net?.send({ t: 'shot', i, vx, vy })
+    this.message = mis ? `💥 삑사리! ${mis}` : '...'
+    if (mis) {
+      this.floaters.push({ x: b.x, y: b.y - b.r - 12, t: 0, text: '삑사리!' })
+      sfx.miss()
+    }
+    if (!this.isGuest) this.opts.net?.send({ t: 'shot', i, vx, vy, mis })
     this.emit()
   }
 
@@ -523,7 +550,8 @@ export class Game {
       this.waiting = true
       this.opts.net!.send({ t: 'shot', i, vx, vy })
     } else {
-      this.applyShot(i, vx, vy)
+      const r = this.rollMisfire(vx, vy)
+      this.applyShot(i, r.vx, r.vy, r.mis)
     }
   }
 
@@ -570,6 +598,8 @@ export class Game {
       s.vy *= 0.92
     }
     this.sparks = this.sparks.filter((s) => s.t < s.life)
+    for (const f of this.floaters) f.t += dt
+    this.floaters = this.floaters.filter((f) => f.t < 1.6)
 
     if (this.phase === 'moving' && this.opts.net?.role === 'host') {
       this.snapT += dt
@@ -804,6 +834,20 @@ export class Game {
       ctx.beginPath()
       ctx.arc(s.x, s.y, 2.5, 0, Math.PI * 2)
       ctx.fill()
+    }
+    ctx.globalAlpha = 1
+
+    for (const f of this.floaters) {
+      const k = f.t / 1.6
+      ctx.globalAlpha = 1 - k * k
+      ctx.font = 'bold 26px sans-serif'
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'middle'
+      ctx.lineWidth = 5
+      ctx.strokeStyle = 'rgba(0,0,0,0.75)'
+      ctx.strokeText(f.text, f.x, f.y - k * 40)
+      ctx.fillStyle = '#ff6b5e'
+      ctx.fillText(f.text, f.x, f.y - k * 40)
     }
     ctx.globalAlpha = 1
 

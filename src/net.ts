@@ -39,7 +39,7 @@ export type NetMsg =
   | { t: 'hello'; mode: ModeId }
   | { t: 'mode'; mode: ModeId }
   | { t: 'restart' }
-  | { t: 'shot'; i: number; vx: number; vy: number }
+  | { t: 'shot'; i: number; vx: number; vy: number; mis?: string }
   | { t: 'item'; idx: number }
   | { t: 'room'; guest: boolean; spectators: number; names: { host: string; guest: string }; event?: { kind: 'joined' | 'left'; role: 'guest' | 'spectator' } }
   | SnapMsg
