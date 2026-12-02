@@ -3,6 +3,8 @@ import GameCanvas from './GameCanvas'
 import { MODE_LABEL, PLAYER_NAME, type ModeId } from './config'
 import type { HudState, Owner } from './game'
 import { Net } from './net'
+import Chat from './Chat'
+import { loadName, randomName, saveName } from './names'
 
 type Screen = 'lobby' | 'local' | 'online'
 
@@ -20,6 +22,13 @@ export default function App() {
   const [started, setStarted] = useState(false)
   const [joinCode, setJoinCode] = useState(initialRoom)
   const [copied, setCopied] = useState(false)
+  const [nick, setNick] = useState(loadName())
+
+  const finalName = () => {
+    const n = nick.trim().slice(0, 12)
+    if (n) saveName(n)
+    return n || randomName()
+  }
 
   const onHud = useCallback((h: HudState) => setHud(h), [])
 
@@ -63,12 +72,12 @@ export default function App() {
   }, [net, mode])
 
   const createRoom = () => {
-    setNet(new Net({ create: true }))
+    setNet(new Net({ create: true, name: finalName() }))
     setScreen('online')
   }
   const joinRoom = (want: 'player' | 'spectator') => {
     if (joinCode.trim().length < 4) return
-    setNet(new Net({ create: false, code: joinCode, want }))
+    setNet(new Net({ create: false, code: joinCode, want, name: finalName() }))
     setScreen('online')
   }
 
@@ -100,6 +109,13 @@ export default function App() {
       <div className="lobby">
         <h1>알까기 & 병뚜껑 내기</h1>
         <p className="sub">친구와 온라인으로 한 판!</p>
+        <input
+          className="nick"
+          value={nick}
+          maxLength={12}
+          onChange={(e) => setNick(e.target.value)}
+          placeholder="이름 (비우면 랜덤)"
+        />
         <button className="big" onClick={createRoom}>🎮 방 만들기</button>
         <div className="join">
           <input
@@ -179,6 +195,7 @@ export default function App() {
             <div key={i} className={`player p${i} ${mode} ${!over && turn === i ? 'on' : ''}`}>
               <span className="dot" />
               <span>{names[i]}{local === i ? ' (나)' : ''}</span>
+              {online && (i === 0 ? net.names.host : net.names.guest) && <small>{i === 0 ? net.names.host : net.names.guest}</small>}
               {mode === 'alkkagi' && <b>{hud?.counts[i] ?? 5}개</b>}
             </div>
           ))}
@@ -208,6 +225,8 @@ export default function App() {
           관전 링크: <button className="mini" onClick={() => copy(true)}>복사</button>
         </div>
       )}
+
+      {online && <Chat net={net} defaultOpen={spectator} />}
 
       <div className="stage-wrap">
         <GameCanvas mode={mode} round={round} onHud={onHud} net={online ? net : undefined} local={local} />

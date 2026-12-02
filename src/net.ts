@@ -11,17 +11,27 @@ export interface SnapMsg {
   capDist: [number | null, number | null]
 }
 
+export interface ChatMsg {
+  t: 'chat'
+  ts: number
+  from?: string
+  role?: Role
+  system?: boolean
+  text: string
+}
+
 export type NetMsg =
+  | ChatMsg
   | { t: 'hello'; mode: ModeId }
   | { t: 'mode'; mode: ModeId }
   | { t: 'restart' }
   | { t: 'shot'; i: number; vx: number; vy: number }
-  | { t: 'room'; guest: boolean; spectators: number; event?: { kind: 'joined' | 'left'; role: 'guest' | 'spectator' } }
+  | { t: 'room'; guest: boolean; spectators: number; names: { host: string; guest: string }; event?: { kind: 'joined' | 'left'; role: 'guest' | 'spectator' } }
   | SnapMsg
 
 export type NetStatus = 'connecting' | 'waiting' | 'connected' | 'closed' | 'error'
 export type Role = 'host' | 'guest' | 'spectator'
-export type NetInit = { create: true } | { create: false; code: string; want: 'player' | 'spectator' }
+export type NetInit = ({ create: true } | { create: false; code: string; want: 'player' | 'spectator' }) & { name: string }
 
 const MAX_CONNECT_TRIES = 4
 
@@ -38,6 +48,9 @@ export class Net {
   guestPresent = false
   spectators = 0
   lastSnap: SnapMsg | null = null
+  myName = ''
+  names = { host: '', guest: '' }
+  chat: ChatMsg[] = []
   private ws: WebSocket | null = null
   private msgFns = new Set<(m: NetMsg) => void>()
   private statusFns = new Set<() => void>()
@@ -84,7 +97,8 @@ export class Net {
 
     ws.onopen = () => {
       opened = true
-      ws.send(JSON.stringify(this.init.create ? { t: 'create' } : { t: 'join', code: this.code, want: this.init.want }))
+      const name = this.init.name
+      ws.send(JSON.stringify(this.init.create ? { t: 'create', name } : { t: 'join', code: this.code, want: this.init.want, name }))
       this.ping = setInterval(() => this.send({ t: 'ping' } as unknown as NetMsg), 25000)
     }
     ws.onmessage = (ev) => {
@@ -111,11 +125,14 @@ export class Net {
     switch (m.t) {
       case 'created':
         this.code = m.code as string
+        this.myName = String(m.name ?? '')
         this.set('waiting')
         return
       case 'joined':
         this.role = m.role as Role
         this.code = m.code as string
+        this.myName = String(m.name ?? '')
+        this.chat = (m.history as ChatMsg[]) ?? []
         if (this.init.create === false && this.init.want === 'player' && this.role === 'spectator') {
           this.notice = '이미 두 명이 있어서 관전자로 입장했어요.'
         }
@@ -131,10 +148,14 @@ export class Net {
         const r = m as unknown as Extract<NetMsg, { t: 'room' }>
         this.guestPresent = r.guest
         this.spectators = r.spectators
+        this.names = r.names
         if (this.role === 'host' && r.guest && this.status !== 'connected') this.status = 'connected'
         this.statusFns.forEach((f) => f())
         break
       }
+      case 'chat':
+        this.chat = [...this.chat, m as unknown as ChatMsg].slice(-100)
+        break
       case 'snap':
         this.lastSnap = m as unknown as SnapMsg
         break
