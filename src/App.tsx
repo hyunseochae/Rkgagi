@@ -109,29 +109,47 @@ export default function App() {
   if (screen === 'lobby') {
     return (
       <div className="lobby">
-        <h1>알까기 & 병뚜껑 내기</h1>
-        <p className="sub">친구와 온라인으로 한 판!</p>
-        <input
-          className="nick"
-          value={nick}
-          maxLength={12}
-          onChange={(e) => setNick(e.target.value)}
-          placeholder="이름 (비우면 랜덤)"
-        />
-        <button className="big" onClick={createRoom}>🎮 방 만들기</button>
-        <div className="join">
+        <div className="panel">
+          <div className="logo" aria-hidden>
+            <span className="coin black" />
+            <span className="coin gold">漢</span>
+            <span className="coin white" />
+          </div>
+          <h1>알까기 <i>&amp;</i> 병뚜껑</h1>
+          <p className="sub">친구와 온라인으로 한 판!</p>
+
+          <label className="field">
+            <span>내 이름</span>
+            <input
+              className="nick"
+              value={nick}
+              maxLength={12}
+              onChange={(e) => setNick(e.target.value)}
+              placeholder="비우면 랜덤 이름이 붙어요"
+            />
+          </label>
+
+          <button className="cta" onClick={createRoom}>🎮 새 방 만들기</button>
+
+          <div className="divider"><span>또는 코드로 입장</span></div>
+
           <input
+            className="codebox"
             value={joinCode}
             onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
-            placeholder="방 코드"
+            placeholder="방 코드 4자리"
             maxLength={4}
             onKeyDown={(e) => e.key === 'Enter' && joinRoom(initialWatch ? 'spectator' : 'player')}
             autoCapitalize="characters"
+            autoComplete="off"
           />
-          <button className="big" onClick={() => joinRoom('player')} disabled={joinCode.trim().length < 4}>참가하기</button>
-          <button className="big alt" onClick={() => joinRoom('spectator')} disabled={joinCode.trim().length < 4}>👀 관전</button>
+          <div className="joinrow">
+            <button className="cta2" onClick={() => joinRoom('player')} disabled={joinCode.trim().length < 4}>참가하기</button>
+            <button className="cta3" onClick={() => joinRoom('spectator')} disabled={joinCode.trim().length < 4}>👀 관전</button>
+          </div>
+
+          <button className="ghost" onClick={() => setScreen('local')}>한 화면에서 둘이 하기 →</button>
         </div>
-        <button className="ghost" onClick={() => setScreen('local')}>한 화면에서 둘이 하기</button>
       </div>
     )
   }
@@ -142,6 +160,7 @@ export default function App() {
     const failed = net.status === 'error' || net.status === 'closed'
     return (
       <div className="lobby">
+        <div className="panel">
         {failed ? (
           <>
             <h2>{net.status === 'closed' ? '상대와 연결이 끊겼어요' : '연결 실패'}</h2>
@@ -164,6 +183,7 @@ export default function App() {
           <h2>방 {net.code}에 접속하는 중…</h2>
         )}
         <button className="ghost" onClick={leave}>← 로비로</button>
+        </div>
       </div>
     )
   }
