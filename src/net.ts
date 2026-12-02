@@ -1,8 +1,22 @@
-import type { ModeId } from './config'
+import type { ItemId, ModeId } from './config'
+
+export interface ItemState {
+  inv: ItemId[][]
+  dmg: [boolean, boolean]
+  pow: [boolean, boolean]
+  seal: [number, number] // 봉인된 몸체 인덱스(-1 없음)
+  dbl: [boolean, boolean]
+  ice: boolean
+  used: boolean
+  toast: string
+}
 
 export interface SnapMsg {
   t: 'snap'
-  b: number[][] // [x, y, vx, vy, out, fall]
+  mode: ModeId
+  /** [x, y, vx, vy, out, fall, r, owner, kind, pid, m, pw, ttl] */
+  b: (number | string)[][]
+  st: ItemState
   turn: 0 | 1
   phase: 'aim' | 'moving' | 'over'
   shot: [boolean, boolean]
@@ -26,6 +40,7 @@ export type NetMsg =
   | { t: 'mode'; mode: ModeId }
   | { t: 'restart' }
   | { t: 'shot'; i: number; vx: number; vy: number }
+  | { t: 'item'; idx: number }
   | { t: 'room'; guest: boolean; spectators: number; names: { host: string; guest: string }; event?: { kind: 'joined' | 'left'; role: 'guest' | 'spectator' } }
   | SnapMsg
 

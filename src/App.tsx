@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import GameCanvas from './GameCanvas'
 import { MODE_LABEL, PLAYER_NAME, type ModeId } from './config'
-import type { HudState, Owner } from './game'
+import type { Game, HudState, Owner } from './game'
+import ItemBar from './ItemBar'
 import { Net } from './net'
 import Chat from './Chat'
 import { loadName, randomName, saveName } from './names'
@@ -22,6 +23,7 @@ export default function App() {
   const [started, setStarted] = useState(false)
   const [joinCode, setJoinCode] = useState(initialRoom)
   const [copied, setCopied] = useState(false)
+  const gameRef = useRef<Game | null>(null)
   const [nick, setNick] = useState(loadName())
 
   const finalName = () => {
@@ -196,7 +198,7 @@ export default function App() {
               <span className="dot" />
               <span>{names[i]}{local === i ? ' (나)' : ''}</span>
               {online && (i === 0 ? net.names.host : net.names.guest) && <small>{i === 0 ? net.names.host : net.names.guest}</small>}
-              {mode === 'alkkagi' && <b>{hud?.counts[i] ?? 5}개</b>}
+              {mode !== 'cap' && <b>{hud?.counts[i] ?? 5}개</b>}
             </div>
           ))}
         </div>
@@ -229,7 +231,7 @@ export default function App() {
       {online && <Chat net={net} defaultOpen={spectator} />}
 
       <div className="stage-wrap">
-        <GameCanvas mode={mode} round={round} onHud={onHud} net={online ? net : undefined} local={local} />
+        <GameCanvas mode={mode} round={round} onHud={onHud} net={online ? net : undefined} local={local} gameRef={gameRef} />
         {over && (
           <div className="overlay">
             <div className="card">
@@ -246,6 +248,10 @@ export default function App() {
           </div>
         )}
       </div>
+      {mode === 'item' && hud?.items && (
+        <ItemBar hud={hud} local={local} spectator={spectator} onUse={(i) => gameRef.current?.useItem(i)} />
+      )}
+
     </div>
   )
 }

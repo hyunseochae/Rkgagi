@@ -77,6 +77,12 @@ export const sfx = {
     if (!c) return
     tone(c, 'sine', 700, 80, 0.6, 0.25)
   },
+  item() {
+    const c = ac()
+    if (!c) return
+    tone(c, 'square', 440, 880, 0.12, 0.12)
+    tone(c, 'square', 660, 1320, 0.14, 0.1, 0.07)
+  },
   win() {
     const c = ac()
     if (!c) return

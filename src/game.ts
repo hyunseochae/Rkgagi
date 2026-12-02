@@ -1,6 +1,6 @@
-import { ALKKAGI, CAP, COMMON, PLAYER_NAME, type ModeId, type PhysicsCfg } from './config'
+import { ALKKAGI, CAP, COMMON, ITEM, ITEMS, ITEM_IDS, PIECES, PLAYER_NAME, type ItemId, type ModeId, type PhysicsCfg } from './config'
 import { sfx } from './sound'
-import type { Net, NetMsg, SnapMsg } from './net'
+import type { ItemState, Net, NetMsg, SnapMsg } from './net'
 
 export type Owner = 0 | 1
 export type Phase = 'aim' | 'moving' | 'over'
@@ -13,7 +13,19 @@ export interface HudState {
   counts: [number, number]
   winner: Winner
   message: string
+  items: ItemState | null
 }
+
+const freshSt = (): ItemState => ({
+  inv: [[], []],
+  dmg: [false, false],
+  pow: [false, false],
+  seal: [-1, -1],
+  dbl: [false, false],
+  ice: false,
+  used: false,
+  toast: '',
+})
 
 export interface GameOpts {
   /** 내가 조작하는 플레이어. null이면 한 화면 로컬 플레이 */
@@ -31,6 +43,11 @@ interface Body {
   owner: Owner
   out: boolean
   fall: number // 0 → 1
+  kind: 'stone' | 'cap' | 'piece' | 'rock'
+  pid: string
+  m: number // 질량
+  pw: number // 발사 파워 배율
+  ttl: number // 바위 남은 샷 수
 }
 interface Ring { x: number; y: number; t: number; life: number; maxR: number; color: string }
 interface Spark { x: number; y: number; vx: number; vy: number; t: number; life: number; color: string }
@@ -62,6 +79,8 @@ export class Game {
   private waiting = false // 게스트: 발사 요청 후 호스트 응답 대기
   private snapT = 0
   private unsub: (() => void) | null = null
+  private st: ItemState = freshSt()
+  private shotFired = false
 
   constructor(
     private canvas: HTMLCanvasElement,
@@ -69,7 +88,7 @@ export class Game {
     private onHud: (h: HudState) => void,
     private opts: GameOpts = { local: null },
   ) {
-    const cfg = mode === 'alkkagi' ? ALKKAGI : CAP
+    const cfg = mode === 'alkkagi' ? ALKKAGI : mode === 'item' ? ITEM : CAP
     this.W = cfg.canvas.w
     this.H = cfg.canvas.h
     this.P = cfg.physics
@@ -84,7 +103,7 @@ export class Game {
     this.unsub = opts.net ? opts.net.onMessage(this.onNet) : null
     // 게임 생성 전에 도착한 호스트 스냅샷 반영 (늦게 들어온 게스트/관전자)
     const pending = opts.net?.lastSnap
-    if (this.isGuest && pending && pending.b.length === this.bodies.length) this.applySnap(pending)
+    if (this.isGuest && pending && pending.mode === this.mode) this.applySnap(pending)
     this.ro = new ResizeObserver(() => this.resize())
     this.ro.observe(canvas)
     this.resize()
@@ -115,8 +134,20 @@ export class Game {
     this.capDist = [null, null]
     this.settle = 0
     this.drag = null
+    this.st = freshSt()
+    this.shotFired = false
     const r = this.P.radius
-    if (this.mode === 'alkkagi') {
+    if (this.mode === 'item') {
+      const { x, y, size } = ITEM.board
+      PIECES.forEach((pc, i) => {
+        const px = x + size * (0.1 + (0.8 * i) / (PIECES.length - 1))
+        const o = { kind: 'piece' as const, pid: pc.id, m: (pc.r / 20) ** 2, pw: pc.pw }
+        this.bodies.push(this.mk(px, y + size * 0.82, pc.r, 0, o))
+        this.bodies.push(this.mk(px, y + size * 0.18, pc.r, 1, o))
+      })
+      if (!this.isGuest) this.st.inv = [[this.randItem()], [this.randItem()]]
+      this.message = '한(홍) 턴 — 아이템 카드를 쓰거나, 알을 당겼다 놓아 쏘세요'
+    } else if (this.mode === 'alkkagi') {
       const { x, y, size } = ALKKAGI.board
       const n = ALKKAGI.stonesPerSide
       for (let i = 0; i < n; i++) {
@@ -135,15 +166,54 @@ export class Game {
     this.emit()
   }
 
-  private mk(x: number, y: number, r: number, owner: Owner): Body {
-    return { x, y, vx: 0, vy: 0, r, owner, out: false, fall: 0 }
+  private mk(x: number, y: number, r: number, owner: Owner, o: Partial<Body> = {}): Body {
+    return {
+      x, y, vx: 0, vy: 0, r, owner, out: false, fall: 0,
+      kind: this.mode === 'cap' ? 'cap' : 'stone', pid: '', m: 1, pw: 1, ttl: 0,
+      ...o,
+    }
+  }
+
+  private counts(): [number, number] {
+    const c: [number, number] = [0, 0]
+    for (const b of this.bodies) if (!b.out && b.kind !== 'rock') c[b.owner]++
+    return c
+  }
+
+  private pushHud() {
+    this.onHud({
+      mode: this.mode,
+      turn: this.turn,
+      phase: this.phase,
+      counts: this.counts(),
+      winner: this.winner,
+      message: this.message,
+      items: this.mode === 'item' ? { ...this.st } : null,
+    })
   }
 
   private emit() {
-    const counts: [number, number] = [0, 0]
-    for (const b of this.bodies) if (!b.out) counts[b.owner]++
-    this.onHud({ mode: this.mode, turn: this.turn, phase: this.phase, counts, winner: this.winner, message: this.message })
+    this.pushHud()
     this.sendSnap()
+  }
+
+  private randItem(): ItemId {
+    return ITEM_IDS[Math.floor(Math.random() * ITEM_IDS.length)]
+  }
+
+  private beginTurn(draw: boolean) {
+    this.shotFired = false
+    this.st.used = false
+    this.st.toast = ''
+    if (draw && this.mode === 'item' && this.st.inv[this.turn].length < ITEM.maxItems) this.st.inv[this.turn].push(this.randItem())
+  }
+
+  private limitFor(b: Body) {
+    const o = b.owner
+    let v = this.P.maxSpeed * b.pw
+    if (this.st.pow[o]) v *= ITEM.powerMul
+    if (this.st.dmg[o]) v *= ITEM.injuredMul
+    return v
   }
 
   // ───────── 온라인 동기화 (호스트가 권위, 게스트는 스냅샷으로 보정) ─────────
@@ -157,7 +227,9 @@ export class Game {
     if (!net || net.role !== 'host') return
     const m: SnapMsg = {
       t: 'snap',
-      b: this.bodies.map((b) => [b.x, b.y, b.vx, b.vy, b.out ? 1 : 0, b.fall]),
+      mode: this.mode,
+      st: this.st,
+      b: this.bodies.map((b) => [b.x, b.y, b.vx, b.vy, b.out ? 1 : 0, b.fall, b.r, b.owner, b.kind, b.pid, b.m, b.pw, b.ttl]),
       turn: this.turn,
       phase: this.phase,
       shot: this.shot,
@@ -169,21 +241,35 @@ export class Game {
   }
 
   private applySnap(m: SnapMsg) {
+    if (m.mode !== this.mode) return
     m.b.forEach((s, i) => {
-      const b = this.bodies[i]
-      if (!b) return
-      b.x = s[0]
-      b.y = s[1]
-      b.vx = s[2]
-      b.vy = s[3]
-      if (s[4]) {
+      let b = this.bodies[i]
+      if (!b) {
+        b = this.mk(0, 0, 0, 0)
+        this.bodies[i] = b
+      }
+      const n = s as number[]
+      b.x = n[0]
+      b.y = n[1]
+      b.vx = n[2]
+      b.vy = n[3]
+      if (n[4]) {
         b.out = true
-        b.fall = Math.max(b.fall, s[5])
+        b.fall = Math.max(b.fall, n[5])
       } else {
         b.out = false
         b.fall = 0
       }
+      b.r = n[6]
+      b.owner = n[7] as Owner
+      b.kind = s[8] as Body['kind']
+      b.pid = s[9] as string
+      b.m = n[10]
+      b.pw = n[11]
+      b.ttl = n[12]
     })
+    this.bodies.length = m.b.length
+    this.st = m.st
     const wasOver = this.phase === 'over'
     this.turn = m.turn
     this.phase = m.phase
@@ -196,9 +282,7 @@ export class Game {
       if (m.winner === 'draw') sfx.draw()
       else sfx.win()
     }
-    const counts: [number, number] = [0, 0]
-    for (const b of this.bodies) if (!b.out) counts[b.owner]++
-    this.onHud({ mode: this.mode, turn: this.turn, phase: this.phase, counts, winner: this.winner, message: this.message })
+    this.pushHud()
   }
 
   private onNet = (m: NetMsg) => {
@@ -213,12 +297,120 @@ export class Game {
         // 호스트: 게스트의 발사 요청 검증
         const b = this.bodies[m.i]
         const sp = hypot(m.vx, m.vy)
-        if (!b || this.phase !== 'aim' || this.turn !== 1 || b.owner !== 1 || b.out) return
-        if (this.mode === 'cap' && this.shot[1]) return
-        if (!isFinite(sp) || sp > this.P.maxSpeed * 1.01) return
-        this.applyShot(m.i, m.vx, m.vy)
+        const bad =
+          !b || this.phase !== 'aim' || this.turn !== 1 || b.owner !== 1 || b.out || b.kind === 'rock' ||
+          this.st.seal[1] === m.i || (this.mode === 'cap' && this.shot[1]) || !isFinite(sp)
+        if (bad) {
+          this.sendSnap() // 게스트 상태 재동기화
+          return
+        }
+        const lim = this.limitFor(b) * 1.01
+        const k = sp > lim ? lim / sp : 1
+        this.applyShot(m.i, m.vx * k, m.vy * k)
+      }
+    } else if (m.t === 'item') {
+      if (!this.isGuest) {
+        if (this.phase === 'aim' && this.turn === 1 && !this.st.used) this.applyItem(1, m.idx)
+        else this.sendSnap()
       }
     }
+  }
+
+  // ───────── 아이템 ─────────
+  /** UI에서 호출: 현재 내 차례의 idx번째 아이템 사용 */
+  useItem(idx: number) {
+    if (this.mode !== 'item' || this.phase !== 'aim' || this.st.used || this.waiting) return
+    if (this.opts.net?.role === 'spectator') return
+    if (this.opts.local !== null && this.turn !== this.opts.local) return
+    if (this.isGuest) {
+      this.waiting = true
+      this.opts.net!.send({ t: 'item', idx })
+    } else this.applyItem(this.turn, idx)
+  }
+
+  private freeSpot(fx0: number, fx1: number, fy0: number, fy1: number, r: number) {
+    const { x, y, size } = ITEM.board
+    let px = 0
+    let py = 0
+    for (let t = 0; t < 60; t++) {
+      px = x + size * (fx0 + Math.random() * (fx1 - fx0))
+      py = y + size * (fy0 + Math.random() * (fy1 - fy0))
+      if (this.bodies.every((b) => b.out || hypot(b.x - px, b.y - py) > b.r + r + 6)) break
+    }
+    return { x: px, y: py }
+  }
+
+  private applyItem(owner: Owner, idx: number) {
+    const id = this.st.inv[owner][idx]
+    if (!id || this.mode !== 'item') return
+    this.st.inv[owner].splice(idx, 1)
+    this.st.used = true
+    this.waiting = false
+    const opp: Owner = owner === 0 ? 1 : 0
+    const who = PLAYER_NAME.item[owner]
+    let note = ''
+    switch (id) {
+      case 'extra': {
+        const sp = owner === 0 ? this.freeSpot(0.08, 0.92, 0.6, 0.92, ITEM.extraStone.r) : this.freeSpot(0.08, 0.92, 0.08, 0.4, ITEM.extraStone.r)
+        this.bodies.push(this.mk(sp.x, sp.y, ITEM.extraStone.r, owner, { m: ITEM.extraStone.m, pw: 0.85 }))
+        this.ring(sp.x, sp.y, 'rgba(255,255,255,0.85)', 50)
+        break
+      }
+      case 'injured':
+        this.st.dmg[opp] = true
+        break
+      case 'power':
+        this.st.pow[owner] = true
+        break
+      case 'rock': {
+        const sp = this.freeSpot(0.3, 0.7, 0.4, 0.6, ITEM.rock.r)
+        this.bodies.push(this.mk(sp.x, sp.y, ITEM.rock.r, owner, { kind: 'rock', m: 1e9, ttl: ITEM.rock.shots }))
+        this.ring(sp.x, sp.y, 'rgba(200,200,200,0.9)', 70)
+        sfx.hit(0.8)
+        break
+      }
+      case 'ice':
+        this.st.ice = true
+        break
+      case 'bomb': {
+        const { x, y, size } = ITEM.board
+        const cx = x + size / 2
+        const cy = y + size / 2
+        for (const b of this.bodies) {
+          if (b.out || b.kind === 'rock') continue
+          const dx = b.x - cx
+          const dy = b.y - cy
+          const d = hypot(dx, dy)
+          if (d >= ITEM.bomb.radius) continue
+          const a = d > 1 ? Math.atan2(dy, dx) : Math.random() * Math.PI * 2
+          const dv = (ITEM.bomb.impulse * (0.3 + 0.7 * (1 - d / ITEM.bomb.radius))) / Math.sqrt(b.m)
+          b.vx += Math.cos(a) * dv
+          b.vy += Math.sin(a) * dv
+        }
+        this.ring(cx, cy, 'rgba(255,170,60,0.95)', ITEM.bomb.radius)
+        this.ring(cx, cy, 'rgba(255,255,255,0.8)', ITEM.bomb.radius * 0.6)
+        sfx.hit(1)
+        this.phase = 'moving'
+        this.settle = 0
+        this.snapT = 0
+        break
+      }
+      case 'seal': {
+        let best = -1
+        this.bodies.forEach((b, i) => {
+          if (b.kind === 'piece' && b.owner === opp && !b.out && (best < 0 || b.r > this.bodies[best].r)) best = i
+        })
+        this.st.seal[opp] = best
+        if (best < 0) note = ' (봉인할 알이 없음)'
+        break
+      }
+      case 'double':
+        this.st.dbl[owner] = true
+        break
+    }
+    this.st.toast = `${ITEMS[id].icon} ${who}: ${ITEMS[id].name}!${note}`
+    sfx.item()
+    this.emit()
   }
 
   private applyShot(i: number, vx: number, vy: number) {
@@ -227,6 +419,11 @@ export class Game {
     b.vx = vx
     b.vy = vy
     this.shot[b.owner] = true
+    this.shotFired = true
+    if (this.mode === 'item') {
+      this.st.dmg[b.owner] = false
+      this.st.pow[b.owner] = false
+    }
     this.phase = 'moving'
     this.settle = 0
     this.waiting = false
@@ -255,10 +452,11 @@ export class Game {
     let best: Body | null = null
     let bd = Infinity
     for (const b of this.bodies) {
-      if (b.out || b.owner !== this.turn) continue
+      if (b.out || b.owner !== this.turn || b.kind === 'rock') continue
       if (this.mode === 'cap' && this.shot[b.owner]) continue
+      if (this.st.seal[b.owner] >= 0 && this.bodies[this.st.seal[b.owner]] === b) continue
       const d = hypot(b.x - p.x, b.y - p.y)
-      if (d < b.r * 1.6 && d < bd) {
+      if (d < Math.max(b.r * 1.6, 28) && d < bd) {
         best = b
         bd = d
       }
@@ -301,7 +499,7 @@ export class Game {
     const pull = hypot(dx, dy)
     if (pull < this.P.minPull) return
     const power = clamp(pull, 0, this.P.maxPull) / this.P.maxPull
-    const speed = power * this.P.maxSpeed
+    const speed = power * this.limitFor(d.body)
     const vx = (dx / pull) * speed
     const vy = (dy / pull) * speed
     const i = this.bodies.indexOf(d.body)
@@ -378,6 +576,7 @@ export class Game {
 
   private step(h: number) {
     const P = this.P
+    const fr = this.st.ice ? ITEM.iceMul : 1
 
     for (const b of this.bodies) {
       b.x += b.vx * h
@@ -389,7 +588,7 @@ export class Game {
       // 마찰: 속도 비례 + 일정 감속
       const cur = hypot(b.vx, b.vy)
       if (cur > 0) {
-        const sp = cur * Math.exp(-P.friction * h) - P.decel * h
+        const sp = cur * Math.exp(-P.friction * fr * h) - P.decel * fr * h
         if (sp < P.stopSpeed) {
           b.vx = 0
           b.vy = 0
@@ -416,17 +615,21 @@ export class Game {
         const nx = dx / d
         const ny = dy / d
         const ov = min - d
-        a.x -= nx * ov * 0.5
-        a.y -= ny * ov * 0.5
-        c.x += nx * ov * 0.5
-        c.y += ny * ov * 0.5
+        const ia = a.kind === 'rock' ? 0 : 1 / a.m
+        const ic = c.kind === 'rock' ? 0 : 1 / c.m
+        const isum = ia + ic
+        if (isum === 0) continue
+        a.x -= nx * ov * (ia / isum)
+        a.y -= ny * ov * (ia / isum)
+        c.x += nx * ov * (ic / isum)
+        c.y += ny * ov * (ic / isum)
         const vn = (c.vx - a.vx) * nx + (c.vy - a.vy) * ny
         if (vn < 0) {
-          const j2 = (-(1 + P.restitution) * vn) / 2 // 질량 동일
-          a.vx -= j2 * nx
-          a.vy -= j2 * ny
-          c.vx += j2 * nx
-          c.vy += j2 * ny
+          const j2 = (-(1 + P.restitution) * vn) / isum
+          a.vx -= j2 * ia * nx
+          a.vy -= j2 * ia * ny
+          c.vx += j2 * ic * nx
+          c.vy += j2 * ic * ny
           const impact = -vn
           if (impact > COMMON.hitFxMinSpeed) this.hitFx(a.x + nx * a.r, a.y + ny * a.r, impact)
         }
@@ -435,8 +638,8 @@ export class Game {
   }
 
   private bounds(b: Body) {
-    const P = this.P
-    if (this.mode === 'alkkagi') {
+    if (b.kind === 'rock') return
+    if (this.mode !== 'cap') {
       const { x, y, size } = ALKKAGI.board
       if (b.x < x || b.x > x + size || b.y < y || b.y > y + size) this.dropOut(b)
       return
@@ -458,7 +661,6 @@ export class Game {
       b.y = t.y1 - b.r
       if (b.vy > 0) this.bounce(b, 'y')
     }
-    void P
   }
 
   private bounce(b: Body, axis: 'x' | 'y') {
@@ -494,14 +696,40 @@ export class Game {
   // ───────── 턴/승부 ─────────
   private endShot() {
     const names = PLAYER_NAME[this.mode]
-    if (this.mode === 'alkkagi') {
-      const c = [0, 0]
-      for (const b of this.bodies) if (!b.out) c[b.owner]++
-      if (c[0] === 0 && c[1] === 0) return this.finish('draw', '무승부! 마지막 돌이 동시에 떨어졌어요')
+    if (this.mode !== 'cap') {
+      const c = this.counts()
+      if (c[0] === 0 && c[1] === 0) return this.finish('draw', '무승부! 마지막 알이 동시에 떨어졌어요')
       if (c[1] === 0) return this.finish(0, `${names[0]} 승리!`)
       if (c[0] === 0) return this.finish(1, `${names[1]} 승리!`)
+      if (!this.shotFired) {
+        // 폭탄 등 아이템 효과가 멈춘 경우: 같은 플레이어가 이어서 진행
+        this.phase = 'aim'
+        this.message = `${names[this.turn]} 턴`
+        this.emit()
+        return
+      }
+      if (this.mode === 'item') {
+        for (const b of this.bodies) {
+          if (b.kind === 'rock' && !b.out && --b.ttl <= 0) {
+            b.out = true
+            b.fall = 0
+          }
+        }
+        this.st.ice = false
+        this.st.seal[this.turn] = -1
+        if (this.st.dbl[this.turn]) {
+          this.st.dbl[this.turn] = false
+          this.shotFired = false
+          this.st.used = false
+          this.phase = 'aim'
+          this.message = `⚡ 연속 샷! ${names[this.turn]} 한 번 더`
+          this.emit()
+          return
+        }
+      }
       this.turn = this.turn === 0 ? 1 : 0
       this.phase = 'aim'
+      this.beginTurn(true)
       this.message = `${names[this.turn]} 턴`
       this.emit()
       return
@@ -540,7 +768,7 @@ export class Game {
     const { ctx, W, H } = this
     ctx.setTransform(this.canvas.width / W, 0, 0, this.canvas.height / H, 0, 0)
     ctx.clearRect(0, 0, W, H)
-    if (this.mode === 'alkkagi') this.drawBoard()
+    if (this.mode !== 'cap') this.drawBoard()
     else this.drawTable()
 
     // 떨어지는 것 먼저(아래 깔림)
@@ -678,7 +906,64 @@ export class Game {
     ctx.ellipse(3, 5, r, r * 0.95, 0, 0, Math.PI * 2)
     ctx.fill()
 
-    if (this.mode === 'alkkagi') {
+    if (b.kind === 'rock') {
+      const j = [1, 0.92, 1.05, 0.9, 1, 0.95, 1.04, 0.9, 0.98]
+      ctx.beginPath()
+      j.forEach((k, i) => {
+        const a = (i / j.length) * Math.PI * 2
+        const px = Math.cos(a) * r * k
+        const py = Math.sin(a) * r * k
+        if (i === 0) ctx.moveTo(px, py)
+        else ctx.lineTo(px, py)
+      })
+      ctx.closePath()
+      const g = ctx.createRadialGradient(-r * 0.3, -r * 0.3, 2, 0, 0, r)
+      g.addColorStop(0, '#9aa0aa')
+      g.addColorStop(1, '#4a4e57')
+      ctx.fillStyle = g
+      ctx.fill()
+      ctx.strokeStyle = '#2d3036'
+      ctx.lineWidth = 2
+      ctx.stroke()
+      ctx.fillStyle = '#fff'
+      ctx.font = 'bold 14px sans-serif'
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'middle'
+      ctx.fillText(String(Math.max(0, b.ttl)), 0, 0)
+    } else if (b.kind === 'piece') {
+      const team = b.owner === 0 ? '#c62828' : '#2e7d32'
+      const oct = (rr: number) => {
+        ctx.beginPath()
+        for (let i = 0; i < 8; i++) {
+          const a = (i * Math.PI) / 4 + Math.PI / 8
+          const px = Math.cos(a) * rr
+          const py = Math.sin(a) * rr
+          if (i === 0) ctx.moveTo(px, py)
+          else ctx.lineTo(px, py)
+        }
+        ctx.closePath()
+      }
+      oct(r)
+      const g = ctx.createRadialGradient(-r * 0.3, -r * 0.3, 2, 0, 0, r)
+      g.addColorStop(0, '#fbebc2')
+      g.addColorStop(1, '#d9b36a')
+      ctx.fillStyle = g
+      ctx.fill()
+      ctx.strokeStyle = team
+      ctx.lineWidth = 3
+      ctx.stroke()
+      oct(r * 0.82)
+      ctx.lineWidth = 1.2
+      ctx.stroke()
+      const pc = PIECES.find((x) => x.id === b.pid)
+      if (pc) {
+        ctx.fillStyle = team
+        ctx.font = `bold ${r * 1.05}px "Noto Serif KR", "Batang", "SimSun", serif`
+        ctx.textAlign = 'center'
+        ctx.textBaseline = 'middle'
+        ctx.fillText(b.owner === 0 ? pc.han : pc.cho, 0, r * 0.05)
+      }
+    } else if (b.kind === 'stone') {
       const g = ctx.createRadialGradient(-r * 0.35, -r * 0.35, r * 0.1, 0, 0, r)
       if (b.owner === 0) {
         g.addColorStop(0, '#666')
@@ -691,8 +976,8 @@ export class Game {
       ctx.beginPath()
       ctx.arc(0, 0, r, 0, Math.PI * 2)
       ctx.fill()
-      ctx.strokeStyle = b.owner === 0 ? '#000' : '#9a9a9a'
-      ctx.lineWidth = 1
+      ctx.strokeStyle = this.mode === 'item' ? (b.owner === 0 ? '#c62828' : '#2e7d32') : b.owner === 0 ? '#000' : '#9a9a9a'
+      ctx.lineWidth = this.mode === 'item' ? 3 : 1
       ctx.stroke()
     } else {
       const base = b.owner === 0 ? '#e53935' : '#1e88e5'
@@ -726,6 +1011,16 @@ export class Game {
       ctx.arc(0, 0, r * 0.6, 0, Math.PI * 2)
       ctx.stroke()
     }
+    if (this.st.seal[b.owner] >= 0 && this.bodies[this.st.seal[b.owner]] === b && !b.out) {
+      ctx.fillStyle = 'rgba(0,0,0,0.5)'
+      ctx.beginPath()
+      ctx.arc(0, 0, r, 0, Math.PI * 2)
+      ctx.fill()
+      ctx.font = `${r}px sans-serif`
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'middle'
+      ctx.fillText('🔒', 0, 0)
+    }
     ctx.restore()
   }
 
@@ -734,8 +1029,9 @@ export class Game {
     const { ctx } = this
     const pulse = 0.5 + 0.5 * Math.sin(this.time * 5)
     for (const b of this.bodies) {
-      if (b.out || b.owner !== this.turn) continue
+      if (b.out || b.owner !== this.turn || b.kind === 'rock') continue
       if (this.mode === 'cap' && this.shot[b.owner]) continue
+      if (this.st.seal[b.owner] >= 0 && this.bodies[this.st.seal[b.owner]] === b) continue
       ctx.strokeStyle = `rgba(255,214,64,${0.35 + pulse * 0.5})`
       ctx.lineWidth = 3
       ctx.beginPath()
@@ -807,7 +1103,8 @@ export class Game {
     ctx.stroke()
     ctx.font = 'bold 15px sans-serif'
     ctx.textAlign = 'center'
-    const txt = `${Math.round(power * 100)}%`
+    const mul = this.limitFor(b) / this.P.maxSpeed
+    const txt = `${Math.round(power * 100)}%${Math.abs(mul - 1) > 0.01 ? ` (×${mul.toFixed(2)})` : ''}`
     const ty = b.y - b.r - 20 < 14 ? b.y + b.r + 28 : b.y - b.r - 20
     ctx.lineWidth = 4
     ctx.strokeStyle = 'rgba(0,0,0,0.7)'
