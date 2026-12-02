@@ -18,7 +18,7 @@ export interface SnapMsg {
   b: (number | string)[][]
   st: ItemState
   turn: 0 | 1
-  phase: 'aim' | 'moving' | 'over'
+  phase: 'intro' | 'aim' | 'moving' | 'over'
   shot: [boolean, boolean]
   winner: 0 | 1 | 'draw' | null
   message: string

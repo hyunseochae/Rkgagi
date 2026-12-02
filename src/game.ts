@@ -3,7 +3,7 @@ import { sfx } from './sound'
 import type { ItemState, Net, NetMsg, SnapMsg } from './net'
 
 export type Owner = 0 | 1
-export type Phase = 'aim' | 'moving' | 'over'
+export type Phase = 'intro' | 'aim' | 'moving' | 'over'
 export type Winner = Owner | 'draw' | null
 
 export interface HudState {
@@ -81,6 +81,7 @@ export class Game {
   private unsub: (() => void) | null = null
   private st: ItemState = freshSt()
   private shotFired = false
+  private introTimer = 0
 
   constructor(
     private canvas: HTMLCanvasElement,
@@ -113,6 +114,7 @@ export class Game {
 
   destroy() {
     cancelAnimationFrame(this.raf)
+    window.clearTimeout(this.introTimer)
     this.unsub?.()
     this.ro.disconnect()
     const c = this.canvas
@@ -162,6 +164,19 @@ export class Game {
       this.bodies.push(this.mk(CAP.startLineX, y0 + h * 0.3, r, 0))
       this.bodies.push(this.mk(CAP.startLineX, y0 + h * 0.7, r, 1))
       this.message = '빨강(P1) 턴 — 병뚜껑을 잡아 당겼다 놓으세요'
+    }
+    // 선공 랜덤 뽑기 (호스트/로컬이 결정 → 스냅샷으로 모두에게 전달)
+    if (!this.isGuest) {
+      this.turn = Math.random() < 0.5 ? 0 : 1
+      this.phase = 'intro'
+      this.message = '선공을 뽑는 중…'
+      window.clearTimeout(this.introTimer)
+      this.introTimer = window.setTimeout(() => {
+        if (this.phase !== 'intro') return
+        this.phase = 'aim'
+        this.message = `${PLAYER_NAME[this.mode][this.turn]} 턴`
+        this.emit()
+      }, COMMON.introMs)
     }
     this.emit()
   }

@@ -3,6 +3,7 @@ import GameCanvas from './GameCanvas'
 import { MODE_LABEL, PLAYER_NAME, type ModeId } from './config'
 import type { Game, HudState, Owner } from './game'
 import ItemBar from './ItemBar'
+import IntroOverlay from './IntroOverlay'
 import { Net } from './net'
 import Chat from './Chat'
 import { loadName, randomName, saveName } from './names'
@@ -214,7 +215,7 @@ export default function App() {
 
         <div className="status">
           {[0, 1].map((i) => (
-            <div key={i} className={`player p${i} ${mode} ${!over && turn === i ? 'on' : ''}`}>
+            <div key={i} className={`player p${i} ${mode} ${!over && hud?.phase !== 'intro' && turn === i ? 'on' : ''}`}>
               <span className="dot" />
               <span>{names[i]}{local === i ? ' (나)' : ''}</span>
               {online && (i === 0 ? net.names.host : net.names.guest) && <small>{i === 0 ? net.names.host : net.names.guest}</small>}
@@ -252,6 +253,15 @@ export default function App() {
 
       <div className="stage-wrap">
         <GameCanvas mode={mode} round={round} onHud={onHud} net={online ? net : undefined} local={local} gameRef={gameRef} />
+        {hud?.phase === 'intro' && (
+          <IntroOverlay
+            key={`${round}-${mode}`}
+            mode={mode}
+            first={hud.turn}
+            nicks={online ? [net.names.host, net.names.guest] : ['', '']}
+            local={local}
+          />
+        )}
         {over && (
           <div className="overlay">
             <div className="card">

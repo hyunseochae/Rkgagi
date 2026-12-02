@@ -30,6 +30,8 @@ export const COMMON = {
   settleDelay: 0.25,
   /** 이펙트/효과음이 발생하는 최소 충돌 속도 */
   hitFxMinSpeed: 40,
+  /** 선공 뽑기 연출 시간(ms) */
+  introMs: 4400,
 }
 
 export const ALKKAGI = {

@@ -123,3 +123,16 @@ button:hover { background: #363d55; }
 .codebox::placeholder { letter-spacing: 0; text-indent: 0; font: 400 15px system-ui, sans-serif; color: #5d6683; }
 .codebox:focus, .field .nick:focus { outline: none; border-color: #f5b942; }
 .panel .ghost { margin-top: 2px; font-size: 14px; }
+
+/* ───── 선공 뽑기 ───── */
+.overlay.intro { background: rgba(10,12,18,.55); border-radius: 12px; }
+.introcard { min-width: min(86%, 380px); }
+.picks { display: flex; gap: 12px; justify-content: center; margin: 14px 0 6px; }
+.pick { position: relative; flex: 1; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 16px 8px 12px; border-radius: 14px; background: #1d2230; border: 2px solid #2f3752; opacity: .55; transition: transform .08s, opacity .08s, border-color .08s, box-shadow .08s; }
+.pick .dot { width: 34px; height: 34px; }
+.pick small { color: #a9b2c8; }
+.pick em { position: absolute; top: 6px; right: 8px; font-size: 11px; font-style: normal; color: #7fd1ff; }
+.pick.hi { opacity: 1; transform: scale(1.06); border-color: #f5b942; box-shadow: 0 0 18px rgba(245,185,66,.55); }
+.pick.win { opacity: 1; transform: scale(1.1); border-color: #ffd166; box-shadow: 0 0 28px rgba(255,209,102,.8); }
+.pick.lose { opacity: .35; transform: none; box-shadow: none; border-color: #2f3752; }
+.firstbadge { position: absolute; top: -10px; background: #f5b942; color: #231a05; font-weight: 800; font-size: 12px; padding: 2px 10px; border-radius: 999px; }
